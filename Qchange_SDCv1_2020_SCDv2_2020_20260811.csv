@@ -1,0 +1,16 @@
+Comparison,Direction,Driver_Variable,Percentage,Total_Acres
+Structural (OFR to v3f 2020),Upgrade,Q1raw,34.7118744,9671813.80
+Structural (OFR to v3f 2020),Upgrade,Q2raw,1.981591095,552133.25
+Structural (OFR to v3f 2020),Upgrade,Q3raw,14.42332537,4018789.53
+Structural (OFR to v3f 2020),Upgrade,Q4raw,41.95171594,11689060.08
+Structural (OFR to v3f 2020),Upgrade,Q5raw,6.931493193,1931330.78
+Structural (OFR to v3f 2020),Downgrade,Q1raw,36.41462633,10314577.60
+Structural (OFR to v3f 2020),Downgrade,Q2raw,10.70009362,3030841.10
+Structural (OFR to v3f 2020),Downgrade,Q3raw,17.3930711,4926651.72
+Structural (OFR to v3f 2020),Downgrade,Q4raw,28.93832401,8196887.31
+Structural (OFR to v3f 2020),Downgrade,Q5raw,6.553884939,1856412.15
+Structural (OFR to v3f 2020),Mean_Overall,Q1raw,35.57025433,19986391.40
+Structural (OFR to v3f 2020),Mean_Overall,Q2raw,6.376704342,3582974.35
+Structural (OFR to v3f 2020),Mean_Overall,Q3raw,15.92041375,8945441.25
+Structural (OFR to v3f 2020),Mean_Overall,Q4raw,35.39149174,19885947.39
+Structural (OFR to v3f 2020),Mean_Overall,Q5raw,6.741135843,3787742.93
