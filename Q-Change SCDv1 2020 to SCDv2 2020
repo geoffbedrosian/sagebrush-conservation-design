@@ -1,0 +1,179 @@
+// ==============================================================================
+// Title: Q-Change SCDv1 2020 to SCDv2 2020, Upgrades and Downgrades
+// Authors: Alex Kumar (alexander_kumar@fws.gov) & Geoffrey Bedrosian (geoffrey_bedrosian@fws.gov)
+// Date: August 8, 2026
+// ==============================================================================
+
+var date = '_20260811';
+var targetFolder = 'projects/fws-gee-sagebrush/assets/';
+
+// 1. BASE SETUP & INPUTS
+// ==============================================================================
+var biome = ee.FeatureCollection("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/US_Sagebrush_Biome_2019");
+var region = biome.geometry();
+
+// Load Models 
+var ofr2020 = ee.Image("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/SEIv11_2017_2020_90_20211228").select(['Q1raw', 'Q2raw', 'Q3raw', 'Q4raw', 'Q5raw', 'Q5sc3']);
+var all2020 = ee.Image("projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v3f_2018_2020_90_20260701").select(['Q1raw', 'Q2raw', 'Q3raw', 'Q4raw', 'Q5raw', 'Q5sc3']);
+
+var qBands = ['Q1raw', 'Q2raw', 'Q3raw', 'Q4raw', 'Q5raw'];
+
+// Load US state boundaries
+var states = ee.FeatureCollection("TIGER/2018/States");
+
+// 2. Q-COMPONENT CHANGE ANALYSIS
+// ==============================================================================
+var computeQTransitions = function(imgBase, imgComp, prefix) {
+  var coreBase = imgBase.select(['Q5sc3']);
+  var coreComp = imgComp.select(['Q5sc3']).multiply(10);
+  var changeGEE = coreBase.add(coreComp); 
+  
+  var replacement = ee.Image(0);
+  
+  // --- DOWNGRADE ---
+  var QdiffDowngrade = imgBase.select(qBands).subtract(imgComp.select(qBands));
+  var QdiffDowngradePos = QdiffDowngrade.where(QdiffDowngrade.lt(0), replacement);
+  var sumDowngradePos = QdiffDowngradePos.reduce('sum');
+  
+  // Prevent division by zero
+  var safeSumDowngrade = sumDowngradePos.where(sumDowngradePos.eq(0), 1);
+  var sumDowngrade5Band = safeSumDowngrade.addBands(safeSumDowngrade).addBands(safeSumDowngrade)
+                                        .addBands(safeSumDowngrade).addBands(safeSumDowngrade);
+  var weightsDowngrade = QdiffDowngradePos.divide(sumDowngrade5Band);
+  var coreLossWeights = weightsDowngrade.updateMask(changeGEE.eq(21).or(changeGEE.eq(31)).or(changeGEE.eq(32)));
+  
+  // --- UPGRADE ---
+  var QdiffUpgrade = imgComp.select(qBands).subtract(imgBase.select(qBands));
+  var QdiffUpgradePos = QdiffUpgrade.where(QdiffUpgrade.lt(0), replacement);
+  var sumUpgradePos = QdiffUpgradePos.reduce('sum');
+  
+  // Prevent division by zero
+  var safeSumUpgrade = sumUpgradePos.where(sumUpgradePos.eq(0), 1);
+  var sumUpgrade5Band = safeSumUpgrade.addBands(safeSumUpgrade).addBands(safeSumUpgrade)
+                                      .addBands(safeSumUpgrade).addBands(safeSumUpgrade);
+  var weightsUpgrade = QdiffUpgradePos.divide(sumUpgrade5Band);
+  var coreGainWeights = weightsUpgrade.updateMask(changeGEE.eq(12).or(changeGEE.eq(13)).or(changeGEE.eq(23)));
+  
+  // --- EXTRACT MAX INDEX ---
+  var extractMaxIndex = function(weightedImage) {
+    var bNames = weightedImage.bandNames();
+    var collection = ee.ImageCollection(bNames.map(function(name) {
+      var index = bNames.indexOf(name);
+      return weightedImage.select([name]).rename('value').toFloat()  
+        .addBands(ee.Image.constant(index).rename('index').toFloat());
+    }));
+    return collection.qualityMosaic('value').select('index').add(1);
+  };
+  
+  return {
+    downgrade: extractMaxIndex(coreLossWeights),
+    upgrade: extractMaxIndex(coreGainWeights)
+  };
+};
+
+var structural = computeQTransitions(ofr2020, all2020, 'Structural (OFR->v3f)');
+
+// 3. DIRECTIONAL DRIVERS OF CHANGE
+// ==============================================================================
+var areaImage = ee.Image.pixelArea().multiply(0.000247105).rename('area_acres');
+
+var calculateDirectionalDrivers = function(baseImg, compImg, changePrefix) {
+  var baseClass = baseImg.select('Q5sc3');
+  var compClass = compImg.select('Q5sc3');
+  
+  var upgradeMask = baseClass.gt(compClass);   // E.g., Class 2 (Growth) to Class 1 (Core)
+  var downgradeMask = baseClass.lt(compClass); // E.g., Class 1 (Core) to Class 2 (Growth)
+  var anyChangeMask = baseClass.neq(compClass); 
+
+  var absDiff = compImg.select(qBands).subtract(baseImg.select(qBands)).abs();
+  var totalAbsChange = absDiff.reduce(ee.Reducer.sum());
+  var validChangeMask = totalAbsChange.gt(0);
+  
+  var primaryDriver = absDiff.toArray().arrayArgmax().arrayGet([0]).add(1).updateMask(validChangeMask);
+
+  var getDriverStats = function(mask, directionLabel) {
+    var maskedDriver = primaryDriver.updateMask(mask);
+    var stats = areaImage.addBands(maskedDriver).reduceRegion({
+      reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'Driver_Class'}),
+      geometry: region,
+      scale: 90,
+      maxPixels: 1e16
+    });
+
+    var groups = ee.List(stats.get('groups'));
+    var totalArea = ee.Number(groups.map(function(d) {
+      return ee.Dictionary(d).get('sum');
+    }).reduce(ee.Reducer.sum()));
+
+    return groups.map(function(item) {
+      var dict = ee.Dictionary(item);
+      var classNum = ee.Number(dict.get('Driver_Class'));
+      var bandName = ee.List(qBands).get(classNum.subtract(1));
+      var acres = ee.Number(dict.get('sum'));
+      var pct = acres.divide(totalArea).multiply(100);
+
+      return ee.Feature(null, {
+        'Comparison': changePrefix,
+        'Direction': directionLabel,
+        'Driver_Variable': bandName,
+        'Total_Acres': acres,
+        'Percentage': pct
+      });
+    });
+  };
+
+  var upStats = ee.FeatureCollection(getDriverStats(upgradeMask, 'Upgrade'));
+  var downStats = ee.FeatureCollection(getDriverStats(downgradeMask, 'Downgrade'));
+  var meanStats = ee.FeatureCollection(getDriverStats(anyChangeMask, 'Mean_Overall'));
+
+  return upStats.merge(downStats).merge(meanStats);
+};
+
+var structuralStats = calculateDirectionalDrivers(ofr2020, all2020, 'Structural (OFR to v3f 2020)');
+
+print('Plotting Data: Structural (Upgrades/Downgrades/Mean):', structuralStats);
+
+// 4. EXPORT
+// ==============================================================================
+Export.table.toDrive({
+  collection: structuralStats,
+  description: 'Qchange_SDCv1_2020_SCDv2_2020' + date,
+  folder: 'GEE_exports',
+  fileFormat: 'CSV',
+  selectors: ['Comparison', 'Direction', 'Driver_Variable', 'Percentage', 'Total_Acres']
+});
+
+// 5. VISUALIZATION 
+// ==============================================================================
+var snazzy = require("users/aazuspan/snazzy:styles");
+snazzy.addStyleFromName("Light Gray");
+Map.setCenter(-112.05, 42.124, 5);
+
+var colorrampsei = {min: 1, max: 3, palette: ['032769', '4575b4', 'EBDEB7']};
+var colorrampQ = {min: 1, max: 5, palette: ['#1f77b4','#2ca02c','#ff7f0e', '#d62728', '#9467bd']};
+
+// Map Layers
+Map.addLayer(ofr2020.select(['Q5sc3']), colorrampsei, 'SCDv1 - 2020', false);
+Map.addLayer(all2020.select(['Q5sc3']), colorrampsei, 'SCDv2 - 2020', false);
+
+Map.addLayer(structural.downgrade, colorrampQ, 'Model Q Downgraded (SCDv1->SCDv2)', false);
+Map.addLayer(structural.upgrade, colorrampQ, 'Model Q Upgraded (SCDv1->SCDv2)', false);
+
+// Legend 
+var legendPanel = ui.Panel({style: {position: 'bottom-right', padding: '8px 15px', maxHeight: '400px'}});
+
+var makeLegend = function(title, names, palette) {
+  var section = ui.Panel({style: {margin: '0 0 15px 0'}});
+  section.add(ui.Label({value: title, style: {fontWeight: 'bold', fontSize: '16px', margin: '0 0 6px 0'}}));
+  for (var i = 0; i < names.length; i++) {
+    var colorBox = ui.Label({style: {backgroundColor: '#' + palette[i].replace('#',''), padding: '8px', margin: '0 0 4px 0'}});
+    var desc = ui.Label({value: names[i], style: {margin: '0 0 4px 6px'}});
+    section.add(ui.Panel({widgets: [colorBox, desc], layout: ui.Panel.Layout.Flow('horizontal')}));
+  }
+  return section;
+};
+
+var qBandsNames = ['Q1 - Sage', 'Q2 - PFG', 'Q3 - AFG', 'Q4 - HM', 'Q5 - Tree'];
+
+legendPanel.add(makeLegend('Most Changed Q Band', qBandsNames, colorrampQ.palette));
+Map.add(legendPanel);
