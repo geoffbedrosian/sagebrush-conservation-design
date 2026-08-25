@@ -1,0 +1,120 @@
+// ==============================================================================
+// Title: AIM Withheld Data - Model Extraction
+// Author: Geoffrey Bedrosian geoffrey_bedrosian@fws.gov
+// Date: June 10, 2026
+// ==============================================================================
+
+// ==============================================================================
+// 1. Setup Assets
+// ==============================================================================
+var states = ee.FeatureCollection("TIGER/2018/States"),
+    biome = ee.FeatureCollection("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/US_Sagebrush_Biome_2019"),
+    scd = ee.Image("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/SEIv11_2017_2020_90_20211217_Q5sc3"),
+    aimPlots = ee.FeatureCollection("projects/fws-gee-sagebrush/assets/AIM_independent_points_indicators_2026-05-01");
+var scdMask = scd.select([0], ['SCD']);
+
+// ==============================================================================
+// 2. Functions
+// ==============================================================================
+
+// Function for year parsing
+var parseYear = function(feature) {
+  var dateString = ee.String(feature.get('PrimaryKey')); 
+  var yearString = dateString.match('[0-9]{4}').get(0);
+  return feature.set('Parsed_Year', ee.Number.parse(yearString));
+};
+
+// Data extraction (for plots years 2018-2025 within SCD mask)
+var extractVegData = function(feature) {
+  var year = ee.Number(feature.get('Parsed_Year'));
+  
+  // Define time range for RAP
+  var dateStart = ee.Date.fromYMD(year, 1, 1);
+  var dateEnd = ee.Date.fromYMD(year, 12, 31);
+
+  // --- RCMAP (V8) ---
+  var rcmap = ee.ImageCollection("projects/sat-io/open-datasets/USGS/RCMAP/V8/TIME_SERIES/COVER")
+    .filter(ee.Filter.calendarRange(year, year, 'year'))
+    .mean() 
+    .select(
+      ['sagebrush', 'annual_herbaceous', 'perennial_herbaceous', 'tree'],
+      ['Sage_RCMAP', 'Annual_RCMAP', 'Perennial_RCMAP', 'Tree_RCMAP']
+    );
+
+  // --- RAP 10m ---
+  var rapSage = ee.ImageCollection('projects/rap-data-365417/assets/sagebrush-cover-10m')
+    .filterDate(dateStart, dateEnd)
+    .mean()
+    .select([0], ['Sage_RAP']);
+
+  var rapVeg = ee.ImageCollection('projects/rap-data-365417/assets/vegetation-cover-10m')
+    .filterDate(dateStart, dateEnd)
+    .mean()
+    .select(['AFG', 'PFG', 'TRE'], ['Annual_RAP', 'Perennial_RAP', 'Tree_RAP']);
+  
+  var rap = ee.Image.cat([rapSage, rapVeg]);
+
+  // --- Multi-Group Ensembles ---
+  var functionalGroups = ['Sage', 'Annual', 'Perennial', 'Tree'];
+  var ensembles = functionalGroups.map(function(group) {
+    var r = rap.select(group + '_RAP');
+    var m = rcmap.select(group + '_RCMAP');
+    
+    var arith = r.add(m).divide(2).rename(group + '_Ens1_Arith');
+    var geom = r.multiply(m).sqrt().rename(group + '_Ens2_Geom');
+    
+    return ee.Image.cat([arith, geom]);
+  });
+
+  var combined = ee.Image.cat([rcmap, rap, ee.Image.cat(ensembles), scdMask]);
+  
+  var stats = combined.reduceRegion({
+    reducer: ee.Reducer.first(),
+    geometry: feature.geometry(),
+    scale: 30
+  });
+
+  return feature.set(stats); 
+};
+
+// ==============================================================================
+// 3. Filter and Export
+// ==============================================================================
+var validatedPlots = aimPlots
+  .filter(ee.Filter.notNull(['.geo']))
+  .map(parseYear) // 1. Parse years first
+  .filter(ee.Filter.and( // 2. Drop any plots outside our data years
+    ee.Filter.gte('Parsed_Year', 2018),
+    ee.Filter.lte('Parsed_Year', 2025)
+  ))
+  .map(extractVegData) // 3. Extract data for valid years
+  .filter(ee.Filter.notNull(['SCD']));
+
+Export.table.toDrive({
+  collection: validatedPlots,
+  description: 'AIM_SCD_Validation_20260610',
+  fileFormat: 'CSV',
+  selectors: [
+    'PrimaryKey', 'Parsed_Year', 'SCD',
+    'Sage_RAP', 'Sage_RCMAP', 'Sage_Ens1_Arith', 'Sage_Ens2_Geom',
+    'Annual_RAP', 'Annual_RCMAP', 'Annual_Ens1_Arith', 'Annual_Ens2_Geom',
+    'Perennial_RAP', 'Perennial_RCMAP', 'Perennial_Ens1_Arith', 'Perennial_Ens2_Geom',
+    'Tree_RAP', 'Tree_RCMAP', 'Tree_Ens1_Arith', 'Tree_Ens2_Geom'
+  ]
+});
+
+// ==============================================================================
+// 4. Map Visualization
+// ==============================================================================
+Map.centerObject(scd, 6);
+
+var plotVis = validatedPlots.style({
+  color: 'red',
+  pointSize: 4,
+  width: 1,
+  fillColor: 'orange'
+});
+
+Map.addLayer(plotVis, {}, 'Validated AIM Plots (2018-2025)');
+
+print('Total Plots Post-Filter:', validatedPlots.size()); //2865

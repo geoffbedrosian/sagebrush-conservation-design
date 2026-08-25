@@ -1,0 +1,193 @@
+// ==============================================================================
+// Title: Level III Ecoregion Bias Analysis
+// Author: Geoffrey Bedrosian geoffrey_bedrosian@fws.gov
+// Date: July 7, 2026
+// Description: Reds = Over-prediction | Blues = Under-prediction
+//              
+// ==============================================================================
+
+// 1. DATA INGESTION & STYLING
+var aimPoints = ee.FeatureCollection('projects/fws-gee-sagebrush/assets/AIM_Field_Spatial_Bias_Join_2026_20260706');
+var ecoregionsL3 = ee.FeatureCollection("EPA/Ecoregions/2013/L3");
+var biome = ee.FeatureCollection("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/US_Sagebrush_Biome_2019");
+
+// REQUIRED STYLING
+var snazzy = require("users/aazuspan/snazzy:styles");
+snazzy.addStyleFromName("Light Gray");
+
+// Filter L3 Ecoregions to the OFR Biome footprint
+var scdEcoregionsRaw = ecoregionsL3.filterBounds(biome);
+Map.centerObject(scdEcoregionsRaw, 6);
+
+// ==============================================================================
+// 1.1. DISSOLVE ECOREGIONS BY NAME
+// ==============================================================================
+// 1. Get a distinct list of ecoregion names within our biome footprint
+var uniqueNames = scdEcoregionsRaw.aggregate_array('na_l3name').distinct();
+
+// 2. Map over the list of names, filter the collection, and union the geometries
+var scdEcoregions = ee.FeatureCollection(uniqueNames.map(function(name) {
+  var nameStr = ee.String(name);
+  var matchingFeatures = scdEcoregionsRaw.filter(ee.Filter.eq('na_l3name', nameStr));
+  
+  // Union all matching geometries into a single geometry (handles multipart polygons)
+  var dissolvedGeom = matchingFeatures.geometry(); 
+  
+  return ee.Feature(dissolvedGeom, {'na_l3name': nameStr});
+}));
+// ==============================================================================
+
+// 2. VISUALIZATION PARAMETERS
+// Palette: Blue (negative/under) -> White (zero) -> Red (positive/over)
+var biasPalette = ['2c7bb6', 'abd9e9', 'ffffff', 'fdae61', 'd7191c'];
+var visParams = {min: -15, max: 15, palette: biasPalette};
+
+// 3. LEVEL III ECOREGION BIAS REDUCTION LOOP
+var groups = ['Sage', 'Annual', 'Peren', 'Tree'];
+var models = ['RAP', 'RCMAP', 'Ens1', 'Ens2'];
+
+groups.forEach(function(group) {
+  models.forEach(function(model) {
+    var columnName = 'Bias_' + group + '_' + model;
+    
+    // Clean and Cast numeric points
+    var numericPoints = aimPoints
+      .filter(ee.Filter.notNull([columnName]))
+      .filter(ee.Filter.neq(columnName, 'NA'))
+      .map(function(f) {
+        var numericBias = ee.Number.parse(f.get(columnName));
+        return f.set('Numeric_Bias', numericBias);
+      });
+
+    // Calculate mean bias per Level III polygon
+    var ecoregionBias = scdEcoregions.map(function(reg) {
+      var ptsInReg = numericPoints.filterBounds(reg.geometry());
+      var meanBias = ptsInReg.aggregate_mean('Numeric_Bias');
+      return reg.set('Mean_Bias', meanBias);
+    });
+
+    // Rasterize polygons for faster rendering
+    var biasLayer = ecoregionBias
+      .filter(ee.Filter.notNull(['Mean_Bias']))
+      .reduceToImage({
+        properties: ['Mean_Bias'],
+        reducer: ee.Reducer.first()
+      });
+    
+    var showLayer = (model === 'Ens1' && group === 'Sage');
+    var layerName = group + ' | ' + model + ' Bias (L3)';
+    
+    Map.addLayer(biasLayer, visParams, layerName, showLayer);
+  });
+});
+
+// 4. UI LEGEND
+var createLegend = function() {
+  var legend = ui.Panel({
+    style: {position: 'bottom-left', padding: '12px 20px', width: '300px', backgroundColor: 'rgba(255, 255, 255, 0.92)'}
+  });
+
+  legend.add(ui.Label({
+    value: 'Mean Level III Bias (%)',
+    style: {fontWeight: 'bold', fontSize: '16px', margin: '0'}
+  }));
+  
+  legend.add(ui.Label({
+    value: 'Model Prediction minus AIM Field Data',
+    style: {fontSize: '12px', color: 'gray', margin: '0 0 10px 0'}
+  }));
+
+  var colorBar = ui.Thumbnail({
+    image: ee.Image.pixelLonLat().select(0),
+    params: {bbox: [0,0,1,0.1], dimensions: '100x10', format: 'png', min: 0, max: 1, palette: biasPalette},
+    style: {stretch: 'horizontal', margin: '0 8px', maxHeight: '20px'}
+  });
+
+  var labels = ui.Panel({
+    widgets: [
+      ui.Label('-15% (Under)', {fontSize: '10px', textAlign: 'left', color: '#2c7bb6', stretch: 'horizontal'}),
+      ui.Label('0', {fontSize: '10px', textAlign: 'center', stretch: 'horizontal'}),
+      ui.Label('+15% (Over)', {fontSize: '10px', textAlign: 'right', color: '#d7191c', stretch: 'horizontal'})
+    ],
+    layout: ui.Panel.Layout.flow('horizontal')
+  });
+
+  legend.add(colorBar);
+  legend.add(labels);
+  return legend;
+};
+
+Map.add(createLegend());
+
+// 5. CLICK INSPECTOR FOR LEVEL III NAMES
+Map.onClick(function(coords) {
+  var point = ee.Geometry.Point(coords.lon, coords.lat);
+  var clickedReg = scdEcoregions.filterBounds(point).first();
+  if (clickedReg) {
+    clickedReg.get('na_l3name').evaluate(function(name) {
+      print('Level III Ecoregion: ' + name);
+    });
+  }
+});
+
+// ==============================================================================
+// 6. EXPORT TABLE OF MEAN BIAS TO DRIVE (Single Row per Dissolved Ecoregion)
+// ==============================================================================
+
+// Create a flat array of all expected column names
+var biasColumns = [];
+var countColumns = [];
+groups.forEach(function(group) {
+  models.forEach(function(model) {
+    biasColumns.push('Bias_' + group + '_' + model);
+    countColumns.push('SampleSize_' + group + '_' + model);
+  });
+});
+
+// Map over the dissolved ecoregions to calculate the mean for all columns server-side
+var ecoregionExports = scdEcoregions.map(function(reg) {
+  var ptsInReg = aimPoints.filterBounds(reg.geometry());
+  
+  // Loop over column names to calculate means and sample sizes
+  var statsList = ee.List(biasColumns).map(function(col) {
+    var colString = ee.String(col);
+    
+    // Clean and filter points specifically for this column
+    var validPts = ptsInReg
+      .filter(ee.Filter.notNull([colString]))
+      .filter(ee.Filter.neq(colString, 'NA'));
+      
+    var meanVal = validPts.map(function(f) {
+        return f.set('numeric_val', ee.Number.parse(f.get(colString)));
+      })
+      .aggregate_mean('numeric_val');
+      
+    var countVal = validPts.size();
+      
+    return ee.Dictionary({
+      'mean': meanVal,
+      'count': countVal
+    });
+  });
+  
+  // Extract means and counts into separate lists
+  var meansList = statsList.map(function(d) { return ee.Dictionary(d).get('mean'); });
+  var countsList = statsList.map(function(d) { return ee.Dictionary(d).get('count'); });
+  
+  // Combine column names and calculated stats into dictionary properties
+  var meanDict = ee.Dictionary.fromLists(biasColumns, meansList);
+  var countDict = ee.Dictionary.fromLists(countColumns, countsList);
+  var finalDict = meanDict.combine(countDict);
+  
+  // Return a feature without geometry so it exports cleanly as a CSV
+  return ee.Feature(null, finalDict)
+    .set('Ecoregion_L3', reg.get('na_l3name'));
+});
+
+// Create the Export task for plotting in R
+Export.table.toDrive({
+  collection: ecoregionExports,
+  description: 'SCD_Mean_Bias_L3_Eco_Dissolved_20260707',
+  folder: 'GEE_Exports', 
+  fileFormat: 'CSV'
+});
