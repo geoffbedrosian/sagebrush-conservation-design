@@ -1,0 +1,84 @@
+// ==============================================================================
+// Title: SCD Model Agreement (Robustness) - RAP-only, RCMAP-only, 
+// and Geometric Mean (Ensemble 2)
+// Author: Geoffrey Bedrosian geoffrey_bedrosian@fws.gov
+// Date: July 14, 2026
+// ==============================================================================
+
+
+// 1. SETUP & INPUTS
+// ==============================================================================
+var biome = ee.FeatureCollection("projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/US_Sagebrush_Biome_2019");
+var region = biome.geometry();
+
+// Load 2025 Models (3f, 3g, 3h)
+var all2025 = ee.Image("projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v3f_2022_2025_90_20260701").select('Q5sc3');
+var all2025_3g = ee.Image("projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v3g_2022_2025_90_20260701").select('Q5sc3');
+var all2025_3h = ee.Image("projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v3h_2022_2025_90_20260701").select('Q5sc3');
+
+// 2. 2025 AGREEMENT (ROBUSTNESS) IMAGES
+// ==============================================================================
+// 2025 CSA (Class 1) Agreement
+var csa_agreement_2025 = all2025.eq(1).add(all2025_3g.eq(1)).add(all2025_3h.eq(1));
+csa_agreement_2025 = csa_agreement_2025.updateMask(csa_agreement_2025.gt(0));
+
+// 2025 GOA (Class 2) Agreement
+var goa_agreement_2025 = all2025.eq(2).add(all2025_3g.eq(2)).add(all2025_3h.eq(2));
+goa_agreement_2025 = goa_agreement_2025.updateMask(goa_agreement_2025.gt(0));
+
+// 3. AREA CALCULATIONS (ACRES)
+// ==============================================================================
+var areaImage = ee.Image.pixelArea().multiply(0.000247105).rename('area_acres');
+
+// Function to calculate acres for each model agreement level
+var calculateAgreementArea = function(agreementImage, className, year) {
+  var areaStats = areaImage.addBands(agreementImage).reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'agreement_level'}),
+    geometry: region,
+    scale: 90,
+    maxPixels: 1e16
+  });
+  
+  var statsList = ee.List(areaStats.get('groups'));
+  return ee.FeatureCollection(statsList.map(function(item) {
+    var dict = ee.Dictionary(item);
+    var levelNum = ee.Number(dict.get('agreement_level'));
+    var levelName = levelNum.format('%d Models'); 
+    
+    return ee.Feature(null, {
+      'Year': year,
+      'SCD_Class': className,
+      'Agreement_Level': levelName,
+      'Area_Acres': ee.Number(dict.get('sum'))
+    });
+  }));
+};
+
+// Calculate areas for 2025 (CSA and GOA)
+var csa2025Area = calculateAgreementArea(csa_agreement_2025, 'Core Sagebrush Area (CSA)', '2025');
+var goa2025Area = calculateAgreementArea(goa_agreement_2025, 'Growth Opportunity Area (GOA)', '2025');
+
+var combinedAgreementArea_2025 = csa2025Area.merge(goa2025Area);
+
+// print as plain text to console
+combinedAgreementArea_2025.evaluate(function(featureCollection) {
+  print('--- 2025 Model Agreement Area Results ---');
+  featureCollection.features.forEach(function(f) {
+    var p = f.properties;
+    // Format the area with commas and drop the decimals for cleaner reading
+    var formattedAcres = Math.round(p.Area_Acres).toLocaleString();
+    print(p.SCD_Class + ' | ' + p.Agreement_Level + ': ' + formattedAcres + ' acres');
+  });
+});
+
+// 4. MAP VISUALIZATION 
+// ==============================================================================
+var csaAgreeViz = {min: 1, max: 3, palette: ['#9ecae1', '#3182bd', '#032769']};
+var goaAgreeViz = {min: 1, max: 3, palette: ['#c7e9c0', '#74c476', '#00441b']};
+
+var snazzy = require("users/aazuspan/snazzy:styles");
+snazzy.addStyleFromName("Light Gray");
+
+Map.setCenter(-112.05, 42.124, 5);
+Map.addLayer(goa_agreement_2025, goaAgreeViz, "2025 Robustness: GOA (Class 2)", false);
+Map.addLayer(csa_agreement_2025, csaAgreeViz, "2025 Robustness: CSA (Class 1)", false);
