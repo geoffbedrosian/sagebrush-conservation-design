@@ -1,7 +1,5 @@
 # Sagebrush Conservation Design Version 2 (SCDv2): Modeling Sagebrush Ecological Integrity in the Western United States from 2020 to 2025
 
-## https://zenodo.org/records/22102675
-
 ## Authors: 
 Geoffrey Bedrosian, geoffrey_bedrosian@fws.gov, US Fish and Wildlife Service, Denver, CO 80225, USA. Corresponding author.
 
