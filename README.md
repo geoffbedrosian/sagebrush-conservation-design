@@ -36,3 +36,6 @@ SEI_v3f_2022_2025_90_20260701_Q5sc3.tif - The Sagebrush Conservation Design vers
 SEI_v3f_2022_2025_90_20260701_Q5sc3.tif.lyrx - ArcGIS Pro layer file.
 
 SEI_v3f_2022_2025_90_20260701_Q5sc3_Albers.tif - The Sagebrush Conservation Design version 2 with classes of sagebrush ecological integrity for the sagebrush biome of the western United States during 2022–2025. Classes are 1 = Core Sagebrush Areas, 2 = Growth Opportunity Areas, 3 = Other Rangelands Areas, and 0 = Non-rangelands Mask (i.e., No Data). ESPG: 5070.
+
+<img width="3000" height="3000" alt="SCD2025_20260727" src="https://github.com/user-attachments/assets/2cc6e0b0-29a5-4653-9206-b5d884f17829" />
+
