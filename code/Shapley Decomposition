@@ -1,0 +1,317 @@
+// ==============================================================================
+// Title: SCDv2 - Shapley decomposition
+// Author: Joseph Smith (joe.smith@mso.umt.edu)
+// Date: September 15, 2026
+// Purpose: Compare Q5 (product of 5 component Q-values) between the original and updated models. 
+//          Attribute the difference to changes in the five component quality scores.
+// ==============================================================================
+
+
+// Load both models.
+var bands = [
+  'Q1raw', 'Q2raw', 'Q3raw', 'Q4raw', 'Q5raw',
+  'Q5', 'Q5s', 'Q5sc3'
+];
+
+var ofr2020 = ee.Image(
+  "projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/SEIv11_2017_2020_90_20211228"
+).select(bands);
+
+var all2020 = ee.Image(
+  "projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v3f_2018_2020_90_20260701"
+).select(bands);
+
+var proj = all2020.select('Q5').projection();
+
+// Q1raw = sagebrush
+// Q2raw = perennial herbaceous vegetation
+// Q3raw = annual herbaceous vegetation
+// Q4raw = human modification
+// Q5raw = trees
+// Q5 is product of all 5 raw Q-scores.
+var qBands = ['Q1raw', 'Q2raw', 'Q3raw', 'Q4raw', 'Q5raw'];
+
+
+// -----------------------------------------------------------------------------
+// Shapley decomposition of change in Q5
+// -----------------------------------------------------------------------------
+
+var n = qBands.length;
+
+// Use only pixels with all five component scores and stored Q5 in both models.
+// Including stored Q5 here ensures that contributions and observed differences
+// are summarized over the same pixels.
+var commonMask = ofr2020.select(qBands).mask().reduce(ee.Reducer.min())
+  .and(all2020.select(qBands).mask().reduce(ee.Reducer.min()))
+  .and(ofr2020.select('Q5').mask())
+  .and(all2020.select('Q5').mask());
+  
+var qOld = ofr2020.select(qBands).updateMask(commonMask);
+var qNew = all2020.select(qBands).updateMask(commonMask);
+
+
+// Calculate the factorial needed to weight each comparison below.
+function factorial(x) {
+  var out = 1;
+  for (var i = 2; i <= x; i++) out *= i;
+  return out;
+}
+
+// Count how many components have already been replaced with updated scores.
+function bitCount(x) {
+  var count = 0;
+  while (x) {
+    count += x & 1;
+    x >>= 1;
+  }
+  return count;
+}
+
+
+// Calculate Q5 for one combination of original and updated component scores.
+// The integer "mask" records which scores to replace. Each binary digit marks
+// one component: zero keeps its original score, and one uses its updated score.
+// For example, mask = 5 replaces Q1 and Q3 while keeping the other scores original.
+// This is a combination identifier, not the spatial commonMask defined above.
+function coalitionValue(mask) {
+  var product = ee.Image.constant(1).updateMask(commonMask);
+
+  qBands.forEach(function(band, i) {
+    var useNew = (mask & (1 << i)) !== 0;
+    var x = useNew ? qNew.select(band) : qOld.select(band);
+    product = product.multiply(x);
+  });
+
+  return product.rename('Q5');
+}
+
+
+// Calculate all 32 combinations once so we can reuse them in the comparisons.
+var coalitions = [];
+
+for (var s = 0; s < (1 << n); s++) {
+  coalitions[s] = coalitionValue(s);
+}
+
+
+// Calculate each component's contribution at every pixel. Its Shapley value is
+// the effect of replacing its score, averaged over all possible replacement orders.
+// This shares the effects of interactions among the components.
+var shapleyBands = [];
+
+// Loop over qBands:
+qBands.forEach(function(band, i) {
+
+  var phi = ee.Image.constant(0).updateMask(commonMask);
+
+  // Start with combinations that still use this component's original score.
+  for (var s = 0; s < (1 << n); s++) {
+
+    if ((s & (1 << i)) === 0) {
+
+      var k = bitCount(s);
+
+      // Weight this comparison by how often this particular set of k components
+      // precedes the focal component across all possible replacement orders.
+      // The weight is k! * (n-k-1)! / n!.
+      var weight =
+        factorial(k) *
+        factorial(n - k - 1) /
+        factorial(n);
+
+      // Replace the focal component while keeping every other score unchanged.
+      var withI = s | (1 << i);
+
+      // Measure the resulting change in Q5 and add its weighted contribution.
+      var marginal = coalitions[withI]
+        .subtract(coalitions[s]);
+
+      phi = phi.add(marginal.multiply(weight));
+    }
+  }
+
+  shapleyBands.push(
+    phi.rename('shap_' + band)
+  );
+});
+
+// Combine the five contribution bands into one image. Positive values contribute
+// to higher Q5; negative values contribute to lower Q5. Values are in Q5 units,
+// not percentages or direct changes in vegetation cover.
+var shapley = ee.Image.cat(shapleyBands);
+
+// Keep the contribution image available for inspection without displaying it initially.
+Map.addLayer(shapley, {}, 'shapley', false);
+
+print('Shapley contribution image', shapley);
+
+// -----------------------------------------------------------------------------
+// Summarize Shapley contributions
+// -----------------------------------------------------------------------------
+
+// Subtract original Q5 from updated Q5 using the stored model outputs.
+// We use this difference to define the subsets and check the decomposition.
+var deltaQ5 = all2020.select('Q5')
+  .subtract(ofr2020.select('Q5'))
+  .updateMask(commonMask)
+  .rename('deltaQ5');
+
+// Separate pixels by the direction of Q5 change. Unchanged pixels remain in the
+// overall summary but are excluded from both directional subsets.
+var incMask = deltaQ5.gt(0);
+var decMask = deltaQ5.lt(0);
+
+
+// Average each contribution over all jointly valid pixels at a 90-m scale.
+// The large pixel limit allows a region-wide calculation. Smaller processing
+// tiles (tileScale: 4) reduce memory requirements during the reduction.
+var meanShapley = shapley.reduceRegion({
+  reducer: ee.Reducer.mean(),
+  geometry: all2020.geometry(),
+  crs: proj,
+  maxPixels: 1e13,
+  tileScale: 4
+});
+
+// Average contributions within pixels where Q5 increased. Negative contributions
+// in this subset offset some of the increase from other components.
+var shapInc = shapley
+  .updateMask(incMask)
+  .reduceRegion({
+    reducer: ee.Reducer.mean(),
+    geometry: all2020.geometry(),
+    crs: proj,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+// Average contributions within pixels where Q5 decreased. Positive contributions
+// in this subset offset some of the decline from other components.
+var shapDec = shapley
+  .updateMask(decMask)
+  .reduceRegion({
+    reducer: ee.Reducer.mean(),
+    geometry: all2020.geometry(),
+    crs: proj,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+
+// Put each subset's means into one table row and export the three rows as a CSV.
+// Batch exports allow these large-region summaries to run outside the console.
+var shapleySummary = ee.FeatureCollection([
+  ee.Feature(null, meanShapley).set('subset', 'all'),
+  ee.Feature(null, shapInc).set('subset', 'Q5_increased'),
+  ee.Feature(null, shapDec).set('subset', 'Q5_decreased')
+]);
+
+Export.table.toDrive({
+  collection: shapleySummary,
+  description: 'Q5_Shapley_summary',
+  fileNamePrefix: 'Q5_Shapley_summary',
+  folder: 'GEE',
+  fileFormat: 'CSV'
+});
+
+
+// -----------------------------------------------------------------------------
+// Summarize delta Q5
+// -----------------------------------------------------------------------------
+
+// Calculate mean Q5 change for the same three subsets and reduction settings.
+// These provide the reference totals for the five mean contributions in each row.
+var deltaOverall = deltaQ5.reduceRegion({
+  reducer: ee.Reducer.mean(),
+  geometry: all2020.geometry(),
+  crs: proj,
+  maxPixels: 1e13,
+  tileScale: 4
+});
+
+var deltaInc = deltaQ5
+  .updateMask(incMask)
+  .reduceRegion({
+    reducer: ee.Reducer.mean(),
+    geometry: all2020.geometry(),
+    crs: proj,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+var deltaDec = deltaQ5
+  .updateMask(decMask)
+  .reduceRegion({
+    reducer: ee.Reducer.mean(),
+    geometry: all2020.geometry(),
+    crs: proj,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+// Use the same subset names so the two CSVs can be joined for plotting.
+var deltaSummary = ee.FeatureCollection([
+  ee.Feature(null, deltaOverall).set('subset', 'all'),
+  ee.Feature(null, deltaInc).set('subset', 'Q5_increased'),
+  ee.Feature(null, deltaDec).set('subset', 'Q5_decreased')
+]);
+
+Export.table.toDrive({
+  collection: deltaSummary,
+  description: 'Q5_delta_summary',
+  fileNamePrefix: 'Q5_delta_summary',
+  folder: 'GEE',
+  fileFormat: 'CSV'
+});
+
+
+// -----------------------------------------------------------------------------
+// Check decomposition against stored delta Q5
+// -----------------------------------------------------------------------------
+
+// Sum the five contributions at each pixel. They should reproduce the difference
+// between the component products. Comparing with stored Q5 also checks whether
+// those products match the model outputs.
+var shapleySum = shapley
+  .reduce(ee.Reducer.sum())
+  .rename('shapleySum');
+
+// Subtract observed Q5 change from the contribution sum. Values near zero show
+// agreement; larger differences would warrant checking the inputs or calculation.
+var residual = shapleySum
+  .subtract(deltaQ5)
+  .rename('residual');
+
+Map.addLayer(
+  residual,
+  {min: -0.000001, max: 0.000001},
+  'Shapley residual',
+  false
+);
+
+
+// Sample approximately 5,000 pixels to inspect residuals without evaluating a
+// full-region histogram in the console. A fixed seed makes the sample repeatable.
+// This is a diagnostic sample, not the basis for the exported regional means.
+var residualSample = residual.sample({
+  region: all2020.geometry(),
+  scale: 90,
+  numPixels: 5000,
+  seed: 123,
+  geometries: false
+});
+
+// Plot the sampled residuals to see whether differences are concentrated near zero.
+var residualHist = ui.Chart.feature.histogram(
+  residualSample,
+  'residual',
+  50
+)
+.setOptions({
+  title: 'Shapley decomposition residuals',
+  hAxis: {title: 'Shapley sum - delta Q5'},
+  vAxis: {title: 'Count'},
+  legend: {position: 'none'}
+});
+
+print(residualHist);
