@@ -1,0 +1,781 @@
+//SCDv2 model, with a smaller geography selected as a demonstration area
+
+https://code.earthengine.google.com/42ad9e04c0708c114e775a8182f621f8
+
+var AIM = ee.FeatureCollection("BLM/AIM/v1/TerrADat/TerrestrialAIM"),
+    Wammsutter = 
+    /* color: #d63000 */
+    /* displayProperties: [
+      {
+        "type": "rectangle"
+      }
+    ] */
+    ee.Geometry.Polygon(
+        [[[-108.96919450045063, 42.50286218325338],
+          [-108.96919450045063, 41.061108087477386],
+          [-107.05757340670063, 41.061108087477386],
+          [-107.05757340670063, 42.50286218325338]]], null, false),
+    imageVisParam5 = {"opacity":1,"bands":["constant"],"min":-0.25,"max":0.25,"palette":["2208ff","bebebe","ff0000"]},
+    imageVisParam6 = {"opacity":1,"bands":["constant"],"min":-0.5,"max":0.5,"palette":["2208ff","bebebe","ff0000"]},
+    imageVisShrub = {"opacity":1,"bands":["SHR"],"max":40,"palette":["ededed","818729"]},
+    imageVisParam8 = {"opacity":1,"bands":["AFGC"],"max":5,"palette":["ededed","ad08b8"]},
+    imageVisTree = {"opacity":1,"bands":["TREE"],"max":10,"palette":["e7e7e7","7d9302"]},
+    ecoregionalGeometry = 
+    /* color: #d63000 */
+    /* shown: false */
+    ee.Geometry.Polygon(
+        [[[-119.95152547822688, 46.11285630205455],
+          [-121.46763875947688, 43.12665463152686],
+          [-121.20396688447688, 40.507125047485125],
+          [-119.62193563447688, 37.937274439684195],
+          [-117.88609579072688, 37.815867951835216],
+          [-113.62340047822688, 37.850575936339744],
+          [-112.65660360322688, 37.065706124849214],
+          [-109.11293513752128, 37.02833272242481],
+          [-105.14195516572688, 36.819847746228],
+          [-105.97691610322688, 39.76802237981562],
+          [-105.22435262666438, 42.71635441680955],
+          [-105.44957235322688, 45.70004865717727],
+          [-109.18492391572688, 46.264969086535615],
+          [-110.83287313447688, 46.85418817680895],
+          [-114.98570516572688, 45.530987540977804],
+          [-117.60045125947688, 45.592523282039366]]]),
+    imageVisParam12 = {"opacity":1,"bands":["PFGC"],"min":-1,"palette":["ff7804","fbff00","dee0db","65ff52","004e02"]},
+    imageVisParam13 = {"opacity":1,"bands":["remapped_mean"],"min":0.05000000074505806,"max":0.75,"palette":["ff5606","03ba1a"]},
+    imageVisParam14 = {"opacity":1,"bands":["remapped_mean"],"min":0,"max":0.75,"palette":["f3ef81","029114"]},
+    imageVisGrass = {"opacity":1,"bands":["PFGC"],"min":-0.9245283018867925,"palette":["ff0000","feffab","00852f"]},
+    imageVisParam24 = {"opacity":1,"bands":["remapped_mean_mean"],"min":1,"palette":["000004","180f3e","721f81","cd4071","fd9567","fcfdbf"]},
+    imageVisParam25 = {"opacity":1,"bands":["PFGC"],"palette":["e4e6d4","f7ff7c","00852f","004519"]},
+    imageVisParam26 = {"opacity":1,"bands":["constant"],"palette":["f3ffe9","0832ff"]},
+    imageVisParam27 = {"opacity":1,"bands":["PFGC"],"max":0.2,"palette":["ff0000","feffab","00852f"]},
+    imageVisParam28 = {"opacity":1,"bands":["constant"],"min":0,"palette":["f3f1e0","f1eb38","ff7412","d01515","521203"]},
+    imageVisParam29 = {"opacity":1,"bands":["constant_mean"],"min":1,"palette":["9bbaff","446cda","0d0589"]},
+    imageVisHT = {"opacity":1,"bands":["constant_mean"],"min":1,"palette":["f4ffb6","77da75","08257a"]},
+    imageVisQ5s3c = {"opacity":1,"bands":["remapped"],"palette":["1b0158","8fcbff","e3e497"]},
+    geometry2 = 
+    /* color: #d63000 */
+    /* shown: false */
+    /* displayProperties: [
+      {
+        "type": "rectangle"
+      }
+    ] */
+    ee.Geometry.Polygon(
+        [[[-106.25128984240779, 40.61830511080023],
+          [-106.25128984240779, 40.46437202383412],
+          [-105.9663319566656, 40.46437202383412],
+          [-105.9663319566656, 40.61830511080023]]], null, false);/******************************************************** 
+ * Calculate the Sagebrush Conservation Design v2 model 
+ * for the WAFWA Landscape Conservation Design project
+ * Written by David Theobald, dmt@davidmtheobald.com
+ *  
+ * Updated October 2026 to edit comments
+ * Updated May 2026 to run for multiple scenarios (combinations of datasets and assumptions).
+   * 3a - RAPs2 (AFG, PFG, TRE) combined RCMAP (SB), keep fire perimeters (consistent with SEIv2)
+   * 3b - arithmetic mean of: RAPs2 (AFG, PFG, TRE, SB) and RCMAPV8 (AFG, PFG, TRE, SB), keep fire perimeters
+   * 3c - geometric mean of: RAPs2 (AFG, PFG, TRE, SB) and RCMAPV8 (AFG, PFG, TRE, SB), keep fire perimeters
+   * or 3d, 3e, 3f with NOT masking wildfires out
+   * 3g - RAPs2 (AFG, PFG, SGB, TRE), NOT masking wildfires
+   * 3h - RCMAP7 (AFG, PFG, SGB, TRE), NOT masking wildfires
+   * 
+ * BAND NAMES: RAPs2:  print(ee.ImageCollection("projects/rap-data-365417/assets/vegetation-cover-10m").mosaic())
+    "AFG", unsigned int8, EPSG:4326
+    "PFG", unsigned int8, EPSG:4326
+    "SB" from ee.ImageCollection("projects/rap-data-365417/assets/sagebrush-cover-10m").mosaic().select('ARTE')
+    "TRE", unsigned int8, EPSG:4326
+
+ * BAND NAMES: RCMAPV8:  print(ee.Image("projects/sat-io/open-datasets/USGS/RCMAP/V8/TIME_SERIES/COVER/1985"))
+    0: "rangeland_annual_herbaceous", unsigned int8, EPSG:5070, 115597x99344 px
+    8: "rangeland_perennial_herbaceous", unsigned int8, EPSG:5070, 115597x99344 px
+    5: "rangeland_sagebrush", unsigned int8, EPSG:5070, 115597x99344 px
+    9: "rangeland_tree", unsigned int8, EPSG:5070, 115597x99344 px
+ */
+
+//////////////////////////
+// User-defined variables.
+var resolution = 90     // output resolution
+var yearRunStart = 2020   // for v2 minimum value is 2020
+var yearRunEnd = 2021
+var runDate = '_20260701'
+var scenario = '3h'
+print("Running scenario" + scenario)
+var calculateThresholds = false  //set true to calculate here the s3c classes, otherwise use specified thresholds
+
+var biome20k = ee.FeatureCollection("users/DavidTheobald8/WAFWA/US_Sagebrush_Biome_2019_20k") // defines the study region
+var biome = ee.FeatureCollection("users/DavidTheobald8/WAFWA/US_Sagebrush_Biome_2019") // defines the study region
+var region = biome
+
+var exportSEIQ5s = true
+var exportSEIQ5sC3 = true
+var sensitivityRun = false
+
+var sampleResolution = 270
+var radius = 560    // meters, used to set radius of Gaussian smoothing kernel
+var radiusCore = 2000  // meters, defines radius of overall smoothing to get "cores"
+
+var LC = ee.Image("USGS/GAP/CONUS/2011")
+Map.addLayer(LC.randomVisualizer(),{},'LC cover',false)
+var tundra = LC.remap([149,151,500,501,502,503,504,505,506,507,549,550,551],[1,1,1,1,1,1,1,1,1,1,1,1,1]).unmask(0).eq(0)	
+
+var rangeMask = ee.Image('users/chohnz/reeves_nlcd_range_mask_union_with_playas')
+var rangeMaskx = rangeMask.eq(0)
+  .multiply(tundra)
+  .selfMask().clip(biome)
+Map.addLayer(rangeMaskx,{min:1,max:1},'rangeMask from NLCD with playas',false)
+
+var WAFWAecoregions = ee.FeatureCollection("users/DavidTheobald8/WAFWA/WAFWAecoregionsFinal")
+Map.addLayer(WAFWAecoregions,{},'WAFWAecoregions',false)
+
+var imageVisQ = {"opacity":1,"min":0.1,"max":1.0,"palette":['9b9992','f1eb38','ff7412','d01515','521203']}
+var sensitivity = 1.0  // multiplier times random normal to generate power exponent for PINNED sensitivity analysis. =0 is best estimate, 0.5, using 1 SD as bounds
+
+// Wildfire data
+var wildfires = ee.FeatureCollection('users/DavidTheobald8/WFIGS/InteragencyFirePerimeterHistory20260226')  // previous v2 used: Interagency_Fire_Perimeter_History
+Map.addLayer(wildfires,{},'wildfires',false)
+print(wildfires.aggregate_histogram('attr_Uniqu'))
+
+// Function to calculate random normal distribution for sensitivity analysis, using Standard Normal variate using Box-Muller transform.
+function randn_bm() {
+    var u = 0, v = 0;
+    while(u === 0) u = Math.random(); //Converting [0,1) to (0,1)
+    while(v === 0) v = Math.random();
+    return Math.sqrt( -2.0 * Math.log( u ) ) * Math.cos( 2.0 * Math.PI * v );
+}
+
+/////////////////////////////////////
+// Run model for the 4 years
+for (var ii = yearRunStart; ii < yearRunEnd; ii++) {   // 2022 is  available in v3.0 of RAP
+print('ii: ', ii)
+  var yearEnd = ii  // this value is changed to make multi-year runs, e.g., 2017-2020 is for 2020
+  if ( ii == 2020 ) {
+    var xYears = 3
+    var yearStart = yearEnd - 2 // inclusive, so if -3 then 2017-2020, inclusive; -2 then 2018-2020 for RAP v3s
+  }
+  else {
+    var xYears = 4
+    var yearStart = yearEnd - 3 // inclusive, so if -3 then 2017-2020, inclusive; -2 then 2018-2020 for RAP v3s
+  }
+  
+  //////////////////////////////////////////////////////////////////////////////////////
+  /**
+  * Model overview with steps: 
+  * 1. get 4 year average of % cover from RAP, adjusted by fire perimeters
+  * 2. smooth % cover from RAP by "ecological" context using Gaussian kernel radius
+  * 3. convert smoothed % cover to "quality" through HSI curves
+  * 4. combine resources (sage, perennial) and threats (annual grass, tree, human modification) by multiplication
+  * 5. smooth quality by "management" level context using Gaussian kernel radius
+  * 6. find deciles and then reclass to 3-classes: core, grow, treat
+  * 7. export image with data layers as bands in an image asset
+  */
+  
+  ///////////////////////////////////////
+  // 1. step 1 - 
+  // changed logic of years to incorporate fires
+  // select RAP year images, but remove years prior if a fire occured in years 1, 2, or 3
+  var ones = ee.Image(1)
+  
+  var lstImgsRAPs2 = ee.List([])  
+  var lstImgsRCMAPV8 = ee.List([])
+
+  for (var y=yearEnd; y>=yearStart; y--) {
+    if ((scenario == '3a') || (scenario == '3b') || (scenario == '3c')) {
+      var wildfiresF = wildfires.filter(ee.Filter.rangeContains('FIRE_YEAR_', y, yearEnd))
+      var imageWildfire = ones.paint(wildfiresF, 0) // if a fire occurs, then remove 
+      print('in imagewildfire')
+    }
+    else {
+      var imageWildfire = ee.Image(1).byte() // do not remove if a fire occurs 
+    }
+    
+    var xIndex = yearStart - y + xYears
+
+  //////////////////////////////////////
+  // Get covariate datasets
+  
+    if (yearEnd >= 2022) {
+      var yearHM = '2024'  // needs to be a string
+    }
+    else if ((yearEnd >= 2018) && (yearEnd < 2022)) {
+      var yearHM = '2020'
+    }
+    else if ((yearEnd >= 2013) && (yearEnd < 2018)) {
+      var yearHM = '2015'
+    }
+    else if ((yearEnd >= 2008) && (yearEnd < 2013)) {
+      var yearHM = '2010'
+    }
+    else if ((yearEnd >= 2003) && (yearEnd < 2008)) {
+      var yearHM = '2005'
+    }
+    else if ((yearEnd >= 1998) && (yearEnd < 2003)) {
+      var yearHM = '2000'
+    }
+    else if ((yearEnd >= 1993) && (yearEnd < 1998)) {
+      var yearHM = '1995'
+    }
+    else if ((yearEnd >= 1988) && (yearEnd < 1993)) {
+      var yearHM = '1990'
+    }
+    print('Year for HM data',yearHM)
+    
+    var covarH = ee.Image('users/DavidTheobald8/HM_US/v202511/HM_US_' + yearHM + 'c_r90_202511_woInv_woPast')
+      .multiply(rangeMaskx)
+    Map.addLayer(covarH, {max:1.0},'H raw',false)
+    // Get covariates from RAP and RCMAP
+    var RAPs2 = ee.ImageCollection("projects/rap-data-365417/assets/vegetation-cover-10m")
+      .filterDate(y + '-01-01',  y + '-12-31')
+      .mosaic()
+      .multiply(imageWildfire.selfMask())
+      .float()
+    var RAPs2_AFG = RAPs2.select('AFG')
+    var RAPs2_PFG = RAPs2.select('PFG')
+    var RAPs2_SGB = ee.ImageCollection("projects/rap-data-365417/assets/sagebrush-cover-10m")
+      .filterDate(y + '-01-01',  y + '-12-31')
+      .mosaic()
+      .multiply(imageWildfire.selfMask())
+      .select('ARTE')
+      .float()
+      .rename('SGB')
+    var RAPs2_TRE = RAPs2.select('TRE')
+  
+    var RCMAPV8 = ee.ImageCollection("projects/sat-io/open-datasets/USGS/RCMAP/V8/TIME_SERIES/COVER")
+      .filterDate(y + '-01-01',  y + '-12-31')
+      .mosaic()
+      .multiply(imageWildfire.selfMask())
+      .float()
+    var RCMAPV8_AFG = RCMAPV8.select('annual_herbaceous')
+      .rename('AFG')
+    var RCMAPV8_PFG = RCMAPV8.select('perennial_herbaceous')
+      .rename('PFG')
+    var RCMAPV8_SGB = RCMAPV8.select('sagebrush')
+      .rename('SGB')
+    var RCMAPV8_TRE = RCMAPV8.select('tree')
+      .rename('TRE')
+
+    var xRAPs2 = ee.ImageCollection([RAPs2_AFG, RAPs2_PFG, RAPs2_SGB, RAPs2_TRE]).toBands()
+    var xRCMAPV8 = ee.ImageCollection([RCMAPV8_AFG, RCMAPV8_PFG, RCMAPV8_SGB, RCMAPV8_TRE]).toBands()
+
+    var lstImgsRAPs2 = lstImgsRAPs2.add(xRAPs2)  
+    var lstImgsRCMAPV8 = lstImgsRCMAPV8.add(xRCMAPV8)  
+  }   // end of multiple years
+  
+  ////////////////////////////////////////////
+  // average across the years
+  var RAPs2mean = ee.ImageCollection(lstImgsRAPs2).mean() // replace rap collection with wildfire filtered images
+//    .multiply(rangeMaskx)
+  var RCMAPV8mean = ee.ImageCollection(lstImgsRCMAPV8).mean() // replace rap collection with wildfire filtered images
+//    .multiply(rangeMaskx)
+  Map.addLayer(RAPs2mean,{min:0,max:50},'RAPs2 4 year average',false)
+  Map.addLayer(RCMAPV8mean,{min:0,max:50},'RCMAPV8 4 year average',false)
+
+
+  /**
+   * Step 1b. Combine covariates using from different sources to generate scenarios
+   */
+  if (scenario == '3a') {  // combined RAP w/RCMAP SGB
+    var covarAFG = RAPs2mean.select('0_AFG')
+    var covarPFG = RAPs2mean.select('1_PFG')
+    var covarSGB = RCMAPV8mean.select('2_SGB')
+    var covarTRE = RAPs2mean.select('3_TRE')
+    var removeWildfiresMask = false   // OFR ran it with this false
+    
+    var thresholdCSAs2020 = 0.559
+    var thresholdGOAs2020 = 0.253
+  }
+  else if (scenario == '3b') { // average all covariates
+    var covarAFG = RAPs2mean.select('0_AFG').add(RCMAPV8mean.select('0_AFG')).divide(2.0)
+    var covarPFG = RAPs2mean.select('1_PFG').add(RCMAPV8mean.select('1_PFG')).divide(2.0)
+    var covarSGB = RAPs2mean.select('2_SGB').add(RCMAPV8mean.select('2_SGB')).divide(2.0)
+    var covarTRE = RAPs2mean.select('3_TRE').add(RCMAPV8mean.select('3_TRE')).divide(2.0)
+    var removeWildfiresMask = false   // OFR ran it with this false
+  }
+  else if (scenario == '3c') {
+    var covarAFG = RAPs2mean.select('0_AFG').multiply(RCMAPV8mean.select('0_AFG')).sqrt()
+    var covarPFG = RAPs2mean.select('1_PFG').multiply(RCMAPV8mean.select('1_PFG')).sqrt()
+    var covarSGB = RAPs2mean.select('2_SGB').multiply(RCMAPV8mean.select('2_SGB')).sqrt()
+    var covarTRE = RAPs2mean.select('3_TRE').multiply(RCMAPV8mean.select('3_TRE')).sqrt()
+    var removeWildfiresMask = false   // OFR ran it with this false
+    var thresholdCSAs2020 = 0.617
+    var thresholdGOAs2020 = 0.159
+  }
+  else  if (scenario == '3d') {  // combined RAP w/RCMAP SGB
+    var covarAFG = RAPs2mean.select('0_AFG')
+    var covarPFG = RAPs2mean.select('1_PFG')
+    var covarSGB = RCMAPV8mean.select('2_SGB')
+    var covarTRE = RAPs2mean.select('3_TRE')
+    var removeWildfiresMask = true   // OFR ran it with this false
+  }
+  else if (scenario == '3e') { // average all covariates
+    var covarAFG = RAPs2mean.select('0_AFG').add(RCMAPV8mean.select('0_AFG')).divide(2.0)
+    var covarPFG = RAPs2mean.select('1_PFG').add(RCMAPV8mean.select('1_PFG')).divide(2.0)
+    var covarSGB = RAPs2mean.select('2_SGB').add(RCMAPV8mean.select('2_SGB')).divide(2.0)
+    var covarTRE = RAPs2mean.select('3_TRE').add(RCMAPV8mean.select('3_TRE')).divide(2.0)
+    var removeWildfiresMask = true   // OFR ran it with this false
+
+  }
+  else if (scenario == '3f') {
+    var covarAFG = RAPs2mean.select('0_AFG').multiply(RCMAPV8mean.select('0_AFG')).sqrt()
+    var covarPFG = RAPs2mean.select('1_PFG').multiply(RCMAPV8mean.select('1_PFG')).sqrt()
+    var covarSGB = RAPs2mean.select('2_SGB').multiply(RCMAPV8mean.select('2_SGB')).sqrt()
+    var covarTRE = RAPs2mean.select('3_TRE').multiply(RCMAPV8mean.select('3_TRE')).sqrt()
+    var removeWildfiresMask = true   // OFR ran it with this false
+    var thresholdCSAs2020 = 0.5295
+    var thresholdGOAs2020 = 0.1145
+  }
+  else if (scenario == '3g') {
+    var covarAFG = RAPs2mean.select('0_AFG')
+    var covarPFG = RAPs2mean.select('1_PFG')
+    var covarSGB = RAPs2mean.select('2_SGB')
+    var covarTRE = RAPs2mean.select('3_TRE')
+    var removeWildfiresMask = true   // OFR ran it with this false
+    var thresholdCSAs2020 = 0.4843
+    var thresholdGOAs2020 = 0.1074
+  }
+  else if (scenario == '3h') {
+    var covarAFG = RCMAPV8mean.select('0_AFG')
+    var covarPFG = RCMAPV8mean.select('1_PFG')
+    var covarSGB = RCMAPV8mean.select('2_SGB')
+    var covarTRE = RCMAPV8mean.select('3_TRE')
+    var removeWildfiresMask = true   // OFR ran it with this false
+    var thresholdCSAs2020 = 0.5459
+    var thresholdGOAs2020 = 0.1118
+  }
+  else {
+    alert("Scenario not supported: " + scenario)
+  }
+  
+  /**
+   * Step 2. smooth raw data
+   */
+  var covarAFG560m = covarAFG.reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(560,560 * 0.5,'meters'))
+    .divide(100.0)
+    .unmask(0.0);  
+  var covarPFG560m = covarPFG.reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(560,560 * 0.5,'meters'))
+    .divide(100.0)
+    .unmask(0.0);  
+  var covarSGB560m = covarSGB.reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(560,560 * 0.5,'meters'))
+    .divide(100.0)
+    .unmask(0.0);  
+  var covarTRE560m = covarTRE.reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(560,560 * 0.5,'meters'))
+    .divide(100.0)
+    .unmask(0.0);  
+  var covarH560m = covarH.reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(560,560 * 0.5,'meters'))
+    .unmask(0.0);  
+  Map.addLayer(covarAFG560m,{min:0,max:0.5},'covar AFG 4 year average 560m',false)
+  Map.addLayer(covarPFG560m,{min:0,max:0.5},'covar PFG 4 year average 560m',false)
+  Map.addLayer(covarSGB560m,{min:0,max:0.5},'covar SGB 4 year average 560m',false)
+  Map.addLayer(covarTRE560m,{min:0,max:0.5},'covar TRE 4 year average 560m',false)
+  
+  /**
+   * Step 3. convert smoothed % cover to quality using HSI curves
+   * Note that remap values for HSI are grouped ecoregion specific: 1st column=Great Basin, 2nd column: Intermountain, 3rd column: Great Plains
+   */
+  var lstAnnualG2Q = [
+    [0.00,1.00,1.00,1.00],
+    [0.02,0.98,0.98,1.0],
+    [0.03,0.95,0.95,1.0],
+    [0.05,0.90,0.90,1.0],
+    [0.10,0.5,0.50,1.0],
+    [0.15,0.25,0.25,0.75],
+    [0.20,0.1,0.1,0.55],
+    [0.25,0.0,0.0,0.40],
+    [0.50,0.00,0.00,0.20],
+    [0.75,0.00,0.00,0.00],
+    [1.00,0.00,0.00,0.00],
+    ]
+  var lstPerennialG2Q = [
+    [0.00,0.00,0.00,0.00],
+    [0.02,0.02,0.02,0.0],
+    [0.03,0.05,0.05,0.0],
+    [0.05,0.45,0.45,0.2],
+    [0.10,1.0,0.70,0.70],
+    [0.15,1.0,0.88,0.88],
+    [0.20,1.0,0.94,0.94],
+    [0.25,1.00,1.00,0.95],
+    [0.50,1.00,1.00,1.00],
+    [0.75,1.00,1.00,1.00],
+    [1.00,1.00,1.00,1.00],
+    ]
+  var lstSage2Q = [
+    [0,0,0,0.33],
+    [0.02,0.05,0.05,0.50],
+    [0.03,0.10,0.1,0.70],
+    [0.05,0.50,0.5,0.90],
+    [0.1,1.00,0.75,0.95],
+    [0.15,1.00,0.9,1.0],
+    [0.2,1.0,0.95,1.0],
+    [0.25,1.0,1.0,1.0],
+    [0.50,1.00,1.00,1.00],
+    [0.75,0.00,1.00,1.00],
+    [1.00,1.00,1.00,1.00],
+    ]
+  var lstTree2Q = [
+    [0.00,1.00,1.00,1.00],
+    [0.02,0.90,0.90,0.90],
+    [0.03,0.75,0.75,0.75],
+    [0.05,0.50,0.50,0.50],
+    [0.10,0.05,0.05,0.05],
+    [0.15,0.00,0.00,0.00],
+    [0.20,0.00,0.00,0.00],
+    [0.25,0.00,0.00,0.00],
+    [0.50,0.00,0.00,0.00],
+    [0.75,0.00,0.00,0.00],
+    [1.00,0.00,0.00,0.00],
+    ]
+  var lstH2Q = [
+    [0.00,1.00,1.00,1.00],
+    [0.02,0.95,0.95,0.95],
+    [0.03,0.85,0.85,0.85],
+    [0.05,0.52,0.52,0.52],
+    [0.10,0.10,0.10,0.10],
+    [0.15,0.00,0.00,0.00],
+    [0.20,0.00,0.00,0.00],
+    [0.25,0.00,0.00,0.00],
+    [0.50,0.00,0.00,0.00],
+    [0.75,0.00,0.00,0.00],
+    [1.00,0.00,0.00,0.00],
+    ]
+  
+  var raw2HSI = function( image, lst, e) { // generate a linear interpolated reclass for HSI
+    var HSI0 = ee.Image(0.0).float()
+    for (var i=0; i<lst.length-1; i++) {
+      var inMin = ee.Image(lst[i][0])
+      var inMax = ee.Image(lst[i+1][0])
+      if (sensitivityRun) {
+        var sensitivityPower = (Math.min(Math.max(randn_bm(),-1),1) * sensitivity) + 1.0
+      }
+      else {
+        var sensitivityPower = 1
+      }
+      var outMin = ee.Image(lst[i][e]).pow(sensitivityPower)
+      var outMax = ee.Image(lst[i+1][e]).pow(sensitivityPower)
+      var mask = image.gte(inMin).multiply(image.lt(inMax)) // 0/1 mask
+      var y = mask.multiply(image).unitScale(lst[i][0],lst[i+1][0]) // 0 to 1 values
+      var y = y.multiply(outMax.subtract(outMin)).add(outMin).multiply(mask)
+      var HSI0 = HSI0.add(y)
+    }
+    return HSI0
+  }
+  
+  var Q1 = ee.Image(0.0).float()
+  var Q2 = ee.Image(0.0).float()
+  var Q3 = ee.Image(0.0).float()
+  var Q4 = ee.Image(0.0).float()
+  var Q5 = ee.Image(0.0).float()
+  
+  var lstEcoregionIds = ['00000000000000000000','00000000000000000001','00000000000000000002'] // GB, IM, Pl
+  for (var e=1; e<=lstEcoregionIds.length; e++) {
+    var ecoregion = WAFWAecoregions.filter(ee.Filter.eq('system:index', lstEcoregionIds[e-1])) //
+    var Q1x = raw2HSI(covarSGB560m, lstSage2Q, e)
+      .max(0.001).multiply(rangeMaskx).clip(ecoregion).unmask(0.0)
+    // Step 4. is integrated here, multiplying each factor by the earlier one
+    var Q1 = Q1.max(Q1x)
+  
+    var Q2x = raw2HSI(covarPFG560m, lstPerennialG2Q, e)
+      .max(0.001).multiply(rangeMaskx).clip(ecoregion).unmask(0.0)
+    var Q2 = Q2.max(Q2x)
+  
+    var Q3x = raw2HSI(covarAFG560m, lstAnnualG2Q, e)
+      .max(0.001).multiply(rangeMaskx).clip(ecoregion).unmask(0.0)
+    var Q3 = Q3.max(Q3x)
+  
+    var Q4x = raw2HSI(covarH560m, lstH2Q, e)
+      .max(0.001).multiply(rangeMaskx).clip(ecoregion).unmask(0.0)
+    var Q4 = Q4.max(Q4x)
+  
+    var Q5x = raw2HSI(covarTRE560m, lstTree2Q, e)
+      .max(0.001).multiply(rangeMaskx).clip(ecoregion).unmask(0.0)
+    var Q5 = Q5.max(Q5x)
+  }
+  
+  // Display Q images
+  Map.addLayer(Q1,imageVisQ,'Q1 SGB',false)
+  var Q2y = Q1.multiply(Q2).clip(biome)
+  Map.addLayer(Q2y,imageVisQ,'Q2y PFG',false)
+  var Q3y = Q2y.multiply(Q3).clip(biome)
+  Map.addLayer(Q3y,imageVisQ,'Q3y AFG',false)
+  var Q4y = Q3y.multiply(Q4).clip(biome)
+  Map.addLayer(Q4y,imageVisQ,'Q4y H',false)
+  var Q5y = Q4y.multiply(Q5).clip(biome)
+    .rename('Q5_' + yearStart + '_' + yearEnd)
+  Map.addLayer(Q5y,imageVisQ,'Q5y TRE',false)
+  Map.addLayer(Q5y.updateMask(Q5y.gt(0.0)),imageVisQ,'Q5y TRE selfMask',false)
+  
+  /**
+   * Step 5. Smooth quality values to reflect "management" scale
+   */
+  var Q5s = Q5y
+    .unmask(0)
+    .reduceNeighborhood(ee.Reducer.mean(),ee.Kernel.gaussian(radiusCore,radiusCore * 1,'meters'),null, false)
+    .multiply(rangeMaskx)
+    .rename('Q5s')
+  Map.addLayer(Q5s.updateMask(Q5s.gt(0.0)),imageVisQ,'Q5s rangeMaskx',false)
+  
+  /**
+   * Step 6. Classify
+   * Calculate and classify Q5s into decile classes.
+   */
+
+// ----------------------------------------------------
+//Calculate SEI Thresholds Using a Cumulative Distribution Function
+//geoffrey_bedrosian@fws.gov
+//May 21, 2026
+
+// FROM GEOFF's CODE: https://code.earthengine.google.com/e4418f2ad2349fc8b5a0c11c9371c1f1
+// ==============================================================================
+// 1.  Setup 
+// ==============================================================================
+
+// // Target Acreages -- from original OFR 3 class results for 2017-2020, used as a benchmark.
+// var targetHigh = 33368398.599961285; // (0.557)
+// var targetMid  = 84318407.76242098;  // (0.259)
+
+var classViz = {
+  min: 1, max: 3, 
+  palette: ['#032769', '#4575b4', '#ebdeb7']
+};
+
+// ==============================================================================
+// 2. Core Thresholding and Classification Function
+// DMT: - changed inputImage to inputQ5s
+// ==============================================================================
+function calculateThresholdsAndClassify(inputQ5s, bandName, maskImg) {
+  var studyArea = inputQ5s.select(bandName).clip(region);
+
+  // --- A. Quantize and Get Area Stats --- 1000 bins provides high precision without crashing the browser
+  var precision = 1000;
+  var quantizedImage = studyArea.multiply(precision).round().divide(precision).rename('value_bin'); // original
+  var areaStats = ee.Image.pixelArea().multiply(0.000247105).addBands(quantizedImage).reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'value'}),
+    geometry: region,
+    scale: resolution * 3,  //changed from 90 to variable "resolution"
+    maxPixels: 1e16
+  });
+
+  var groups = ee.List(areaStats.get('groups'));
+  var fc = ee.FeatureCollection(groups.map(function(obj) {
+    var object = ee.Dictionary(obj)
+    var value = ee.Number(object.get('value'))
+    var sum = ee.Number(object.get('sum'))
+    return ee.Feature(null, {'value': value, 'sum': sum,})
+  }))
+  
+  print(fc)
+  // Get the list of distribution values into CSV
+  Export.table.toDrive({
+    collection: fc, 
+    selectors: ['sum','value'],
+    description: 'SEIv3_s' + scenario + '_Q5s_distribution_p' + precision + '_r' + resolution + '_20260608',
+    folder: 'SEIv3 validation stats',
+    fileFormat: 'CSV'
+  })
+
+  // --- B. Build the Cumulative List (Descending) ---
+  var groupsList = ee.List(areaStats.get('groups')).reverse();
+  var cumulativeAreaList = ee.List(groupsList.iterate(function(item, acc) {
+    acc = ee.List(acc);
+    var dict = ee.Dictionary(item);
+    var currentArea = ee.Number(dict.get('sum'));
+    var prev = ee.Dictionary(acc.get(-1)); 
+    var prevCumArea = ee.Number(prev.get('cumArea'));
+    return acc.add(dict.set('cumArea', prevCumArea.add(currentArea)));
+  }, ee.List([ee.Dictionary({'value': 1.1, 'area': 0, 'cumArea': 0})]))).slice(1);
+
+  var cumCollection = ee.FeatureCollection(cumulativeAreaList.map(function(d) {
+    return ee.Feature(null, d);
+  }));
+
+  // --- C. Extract Thresholds ---
+  var thresholdHigh = ee.Number(cumCollection
+    .filter(ee.Filter.gte('cumArea', targetHigh))
+    .first()
+    .get('value'));
+
+  var totalTarget = ee.Number(targetHigh).add(targetMid);
+  var thresholdMid = ee.Number(cumCollection
+    .filter(ee.Filter.gte('cumArea', totalTarget))
+    .first()
+    .get('value'));
+
+  // --- D. Classify the Image (Top-Down) ---
+  var classified = ee.Image(3)
+    .where(studyArea.gte(thresholdMid), 2)
+    .where(studyArea.gte(thresholdHigh), 1)
+    .updateMask(maskImg)
+    .rename('Q5sc3');
+
+  // --- E. Final Results & Verification ---
+  var actualArea = ee.Image.pixelArea().multiply(0.000247105).addBands(classified);
+
+  var validationStats = actualArea.reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'class'}),
+    geometry: region,
+    scale: resolution * 1,  // modification
+    maxPixels: 1e16
+  });
+
+
+  //  Print results to Console
+  print('=== ' + scenario + ' ===');
+  // print('Thresholds Found:', ee.Dictionary({
+  //   'Class 1 (High) Start Value': thresholdHigh,
+  //   'Class 2 (Mid) Start Value': thresholdMid
+  // }));
+  // print('Final Acreage Verification:', validationStats);
+
+  var fcValidationStats = ee.FeatureCollection(
+    ee.List(
+      actualArea.reduceRegion({
+        reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'class'}),
+        geometry: region,
+        scale: resolution,
+        maxPixels: 1e16
+      }).get('groups')
+   ).map(function(properties) {
+    return ee.Feature(null,properties)
+   })
+  )
+  
+
+  Export.table.toDrive({
+    collection: fcValidationStats, 
+    selectors: ['class', 'sum'],
+      description: 'SEIv3_s' + scenario + '_verificationStats_r' + resolution + '_20260608',
+      folder: 'SEIv3 validation stats',
+      fileFormat: 'CSV'
+  })
+
+  // Add to Map
+  Map.addLayer(classified, classViz, 'SCD classes for ' + scenario,false);
+
+  return classified;
+}
+
+// ==============================================================================
+// 3. Execute Q5sc3 for scenario
+// ==============================================================================
+
+// Make sure to update the asset paths below to your actual project folder
+var assetBasePath = 'projects/fws-gee-sagebrush/assets/SEIv3/v202606/';
+
+if (calculateThresholds) {
+  // Target Acreages -- from original OFR 3 class results for 2017-2020, used as a benchmark.
+  var targetHigh = 33368398.599961285; // (0.557)
+  var targetMid  = 84318407.76242098;  // (0.259)
+
+  var Q5sc3 = calculateThresholdsAndClassify(
+    Q5s,                            // Input Image
+    'Q5s',                                  // Continuous Band
+    rangeMaskx                                 // Mask (from original script)
+  //  'Model name here...',                             // Display Name
+  //  assetBasePath + 'SCD_Geoff_v3f_2020_Q5sc3' // Asset Path (Modify as needed)
+    )
+}
+else {
+  print("Creating Q5sc3")
+  var maskImg = ee.Image('projects/fws-gee-sagebrush/assets/2022_SCD_OFR_20211217/SEIv11_2017_2020_90_20211217_Q5sc3')
+
+  var Q5sX = Q5s.updateMask(Q5s.gt(0.0))
+  var Q5sc3 = Q5sX.lt(ee.Image(thresholdCSAs2020))
+    .add(Q5sX.lt(ee.Image(thresholdGOAs2020))).add(1)
+    .byte().rename('Q5sc3')
+    
+  // --- D. Classify the Image (Top-Down) ---
+  var classified = ee.Image(3)
+    .where(Q5s.gte(thresholdGOAs2020), 2)
+    .where(Q5s.gte(thresholdCSAs2020), 1)
+    .updateMask(maskImg)
+    .rename('Q5sc3');
+
+  // --- E. Final Results & Verification ---
+  var actualArea = ee.Image.pixelArea().multiply(0.000247105).addBands(classified);
+
+  var validationStats = actualArea.reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'class'}),
+    geometry: region,
+    scale: resolution * 1,  // modification
+    maxPixels: 1e16
+  });
+  print(validationStats)
+}
+
+
+//------------------------------------------------------
+var coreViz = {min:1, max:3, palette: ['032769', '4575b4', '969696']};
+Map.addLayer(Q5sc3,coreViz,'Q5s3c', false)
+
+
+/**
+ * Step 7. Export stack of images into bands sent to GEE asset.
+ * Build a multi-band image for more compact storage of an GEE asset. This is internal to GEE
+ * and needs to be unpacked when exporting to GeoTIFF.
+*/
+var empty = ee.Image().byte()
+var imageEcoregions = empty.paint(WAFWAecoregions,1)
+
+// TO RUN WHOLE STACK
+var WAFWAoutputs = Q1.float().rename('Q1raw').addBands([
+  Q2.float().rename('Q2raw'),
+  Q3.float().rename('Q3raw'),
+  Q4.float().rename('Q4raw'),
+  Q5.float().rename('Q5raw'),
+  Q2y.float().rename('Q2'),
+  Q3y.float().rename('Q3'),
+  Q4y.float().rename('Q4'),
+  Q5y.float().rename('Q5'),
+  Q5s.float().rename('Q5s'),
+//      Q5scdeciles.byte().rename('Q5scdeciles'),  // no need for deciles, just using 3sc
+  Q5sc3.byte().rename('Q5sc3'),
+  imageEcoregions.byte().rename('SEIecoregions'),
+  covarAFG.multiply(100).byte().rename('AFG560m'),
+  covarPFG.multiply(100).byte().rename('PFG560m'),
+  covarSGB.multiply(100).byte().rename('SGB560m'),
+  covarTRE.multiply(100).byte().rename('TRE560m'),
+  covarH560m.multiply(100).byte().rename('H560m')
+  ])
+
+
+  print(WAFWAoutputs)
+  Export.image.toAsset({ 
+    image: WAFWAoutputs, //single image with multiple bands
+    assetId: 'projects/fws-gee-sagebrush/assets/SEIv3/v202606/SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate,
+    description: 'SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate,
+    maxPixels: 1e13, scale: resolution, region: region,
+    crs: 'EPSG:4326',    // set to WGS84, decimal degrees
+    pyramidingPolicy: {Q1: 'mean', Q2: 'mean', Q3: 'mean', Q4: 'mean', Q5: 'mean', 
+      Q2y: 'mean', Q3y: 'mean', Q4y: 'mean', Q5y: 'mean', Q5s: 'mean',   
+      Q5sc3: 'mode', imageEcoregions: 'mode', 
+      AFG560m: 'mean', PFG560m: 'mean', SGB560m: 'mean', TRE560m: 'mean', H560m: 'mean'},
+    region: region
+  })
+}
+
+if (exportSEIQ5s) {
+    Export.image.toAsset({ 
+      image: Q5s, //single image with multiple bands
+      assetId: 'projects/fws-gee-sagebrush/assets/SEIv3/SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate + '_Q5s',
+      description: 'SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate + '_Q5s',
+      maxPixels: 1e13, 
+      scale: resolution, 
+      region: region,
+      crs: 'EPSG:4326',    // set to WGS84, decimal degrees
+      //crsTransform: proj.transform
+    })
+  }
+  if (exportSEIQ5sC3) {
+    var WAFWA_SEIQ5sC3 = Q5sc3.byte().rename('Q5sc3')
+    Export.image.toAsset({ 
+      image: WAFWA_SEIQ5sC3, //single image with multiple bands
+      assetId: 'projects/fws-gee-sagebrush/assets/SEIv3/SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate + '_Q5sc3',
+      description: 'SEI_v' + scenario + '_' + yearStart + '_' + yearEnd + '_' + resolution + runDate + '_Q5sc3',
+      maxPixels: 1e13, scale: resolution, region: region,
+      crs: 'EPSG:4326',    // set to WGS84, decimal degrees
+      pyramidingPolicy: 'MODE'
+      //crsTransform: proj.transform
+    })
+  }
+
+/////////////////////////////////////////
+// Display additional overlay layers.
+Map.addLayer(imageEcoregions,{},'WAFWA Ecoregions boundary',false)
+  
