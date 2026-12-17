@@ -7,9 +7,11 @@ Alexander V. Kumar, alexander_kumar@fws.gov, US Fish and Wildlife Service, Fort 
 
 David M. Theobald, dmt@davidmtheobald.com, Conservation Planning Technologies, Fort Collins, CO, 80521, USA
 
+Matthew Rigge, mrigge@usgs.gov,  U.S. Geological Survey, Earth Resources Observation and Science Center, Sioux Falls, SD 57198, USA.
+
 Sarah McCord, sarah.mccord@usda.gov, USDA ARS Jornada Experimental Range, Las Cruces, NM 88003
 
-Matthew Rigge, mrigge@usgs.gov,  U.S. Geological Survey, Earth Resources Observation and    Science Center, Sioux Falls, SD 57198, USA.
+Martin C. Holdrege, mholdrege@usgs.gov, U.S. Geological Survey, Northwest Climate Adaptation Science Center, Seattle, Washington 98195, USA and Oak Ridge Institute for Science and Education, Oak Ridge, Tennessee 37830, USA.
 
 ## Abstract:
 
